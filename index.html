@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tukey's Method: Median and Halves</title>
+  <style>
+    :root{
+      --blue:#1e63ff; --black:#000; --axis:#333; --grid:#e6e6e6; --bg:#fff; --text:#111;
+    }
+    html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,"Apple Color Emoji","Segoe UI Emoji"}
+    .wrap{max-width:1100px;margin:0 auto;padding:16px}
+    h1{font-size:clamp(1.2rem,2.6vw,1.7rem);margin:0 0 8px}
+    h2{font-size:1.05rem;margin:14px 0 6px}
+    p{line-height:1.5}
+    .panel{border:1px solid #e5e5e5;border-radius:12px;padding:12px;background:#fff}
+
+    .controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
+    button{border:1px solid #999;background:#fafafa;color:#111;padding:8px 12px;border-radius:8px;font-size:1rem;cursor:pointer}
+    button:disabled{opacity:.5;cursor:not-allowed}
+    button:focus{outline:3px solid #99c2ff;outline-offset:2px}
+    .kbd{background:#f2f2f2;border:1px solid #ccc;padding:0 6px;border-radius:4px;font-family:ui-monospace,Menlo,Consolas,monospace}
+
+    .grid{display:grid;grid-template-columns:1fr;gap:16px}
+    @media (min-width:960px){.grid{grid-template-columns:1fr 1fr}}
+
+    svg{width:100%;height:auto;display:block}
+    .axis line,.axis path{stroke:var(--axis);stroke-width:1}
+    .tick, .tick text{font-size:18px;fill:#333}
+    .gridline{stroke:var(--grid);stroke-width:1;shape-rendering:crispEdges}
+
+    .curve{fill:none;stroke:var(--blue);stroke-width:2}
+    .histbar{fill:var(--blue);opacity:.85}
+    .qbar{stroke:var(--black);stroke-width:2}
+    .dot{fill:var(--blue);stroke:none}
+    .qLabel{font-size:18px;fill:var(--black);font-weight:600}
+
+    .mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+    .list{margin:6px 0 8px 18px}
+
+    .sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+    .footer { font-size:18px; font-weight:600; letter-spacing:.2px; }
+  </style>
+
+</head>
+<body>
+  <div class="wrap">
+    <h1 id="top">Tukey's Method: Median and Halves</h1>
+
+    <section class="panel" aria-labelledby="aboutTitle">
+      <h2 id="aboutTitle">About</h2>
+      <p>Tukey’s “median of halves” method finds Q1 and Q3 by first sorting the sample and locating the overall median (Q2). When the sample size is odd, the overall median is excluded and the lower and upper halves are formed from the remaining values; when even, the data are split into two equal halves. Q1 is the median of the lower half and Q3 is the median of the upper half. The interquartile range (IQR) is Q3 − Q1, a robust measure of spread that resists outliers.</p>
+    </section>
+
+    <section aria-labelledby="ctrlTitle">
+      <h2 id="ctrlTitle">Controls</h2>
+      <div class="controls" role="group" aria-label="Sampling controls">
+        <button id="addBtn" aria-label="Add one value (plus one)">+1</button>
+        <button id="removeBtn" aria-label="Remove one value (minus one)">-1</button>
+        <button id="resetBtn" aria-label="Reset to ten new values">Reset</button>
+        <span aria-hidden="true">| n = <span id="nOut">10</span></span>
+      </div>
+      <p>Use <span class="kbd">+</span>, <span class="kbd">-</span>, <span class="kbd">r</span> or the buttons to add/remove/reset sample values. The sample is drawn from a strongly positively skewed population. Quartile bars (Q1, Q2, Q3) are black with labels above each bar.</p>
+      <div id="live" class="sr-only" role="status" aria-live="polite"></div>
+    </section>
+
+    <section aria-labelledby="histTitle">
+      <h2 id="histTitle">Histograms</h2>
+      <div class="grid" aria-label="Charts">
+        <div class="panel" aria-labelledby="popTitle">
+          <h2 id="popTitle">Population (theoretical)</h2>
+          <svg id="popSVG" viewBox="0 0 680 360" role="img" aria-labelledby="popTitle popDesc"></svg>
+          <p id="popDesc" class="sr-only">Blue curve shows a positively skewed distribution on x=0 to 20. Black vertical lines mark population quartiles with labels Q1, Q2, Q3. Blue dots along the x-axis show sampled values.</p>
+        </div>
+        <div class="panel" aria-labelledby="sampTitle">
+          <h2 id="sampTitle">Sample (histogram)</h2>
+          <svg id="sampSVG" viewBox="0 0 680 360" role="img" aria-labelledby="sampTitle sampDesc"></svg>
+          <p id="sampDesc" class="sr-only">Histogram uses integer-centered bins with width 0.99 (e.g., bin 5 covers 4.50 to 5.49). Black vertical lines and labels show sample quartiles updated as the sample changes.</p>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="dataTitle">
+      <h2 id="dataTitle">Data</h2>
+      <div id="dataContent" class="mono" aria-live="polite"></div>
+    </section>
+
+    <section aria-labelledby="descTitle">
+      <h2 id="descTitle">Description</h2>
+      <p id="descText"></p>
+    </section>
+  </div>
+
+  <script>
+    // ===== Utilities =====
+    const clamp = (x,a,b)=>Math.min(Math.max(x,a),b);
+    const roundTo=(x,d=2)=>Math.round((+x+Number.EPSILON)*Math.pow(10,d))/Math.pow(10,d);
+    const to1=x=> (Math.round((+x+Number.EPSILON)*10)/10).toFixed(1);
+    const to2=x=> roundTo(x,2).toFixed(2);
+
+    // SVG helper
+    function makeSVG(tag, attrs={}){const el=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const k in attrs){el.setAttribute(k,attrs[k]);}return el;}
+
+    // ===== Population model (Gamma, truncated) =====
+    const POP={k:1.5, theta:2.0, xMin:0.50, xMax:19.49, dx:0.01, grid:[], yMax:0.35, q:{q1:0,q2:0,q3:0}, skewness:0};
+    function gammaUnnorm(x,k,theta){ if(x<=0) return 0; return Math.pow(x,k-1)*Math.exp(-x/theta); }
+    function buildPopulation(){
+      const {k,theta,xMin,xMax,dx}=POP; const grid=[]; let area=0;
+      for(let x=xMin;x<=xMax+1e-9;x+=dx){ const g=gammaUnnorm(x,k,theta); grid.push({x,g}); area+=g*dx; }
+      let c=0,maxPdf=0; for(const p of grid){ p.pdf=p.g/area; c+=p.pdf*dx; p.cdf=c; if(p.pdf>maxPdf) maxPdf=p.pdf; }
+      if(grid.length) grid[grid.length-1].cdf=1;
+      POP.grid=grid; const pad=0.005; const target=maxPdf+pad; const ticks05=Math.ceil(target/0.05)*0.05; POP.yMax=Math.max(0.35, roundTo(ticks05,2));
+      POP.q.q1 = invCDF(0.25); POP.q.q2 = invCDF(0.50); POP.q.q3 = invCDF(0.75);
+      POP.skewness = 2/Math.sqrt(POP.k);
+      // Update population quartiles list (rounded to tenths)
+      const ul=document.getElementById('popQuartiles');
+      if (ul) {
+        ul.innerHTML = `
+          <li>Q1 (25th Percentile) = ${to1(POP.q.q1)}</li>
+          <li>Q2 (50th Percentile) = ${to1(POP.q.q2)}</li>
+          <li>Q3 (75th Percentile) = ${to1(POP.q.q3)}</li>`;
+      }
+    }
+    function invCDF(p){ const G=POP.grid; if(p<=0) return POP.xMin; if(p>=1) return POP.xMax; let lo=0,hi=G.length-1; while(lo<hi){const m=(lo+hi)>>1; if(G[m].cdf<p) lo=m+1; else hi=m;} const i=Math.max(1,Math.min(G.length-1,lo)); const a=G[i-1], b=G[i]; const t=(p-a.cdf)/Math.max(1e-12,(b.cdf-a.cdf)); return a.x+t*(b.x-a.x); }
+
+    // ===== Sampling state & stats =====
+    const STATE={ values:[], get n(){return this.values.length;} };
+    function randNormal(){ let u=0,v=0; while(u===0) u=Math.random(); while(v===0) v=Math.random(); return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v); }
+    function randGamma(shape,scale){ if(shape<1){ const u=Math.random(); return randGamma(shape+1,scale)*Math.pow(u,1/shape);} const d=shape-1/3, c=1/Math.sqrt(9*d); while(true){ const x=randNormal(); let v=1+c*x; if(v<=0) continue; v=v*v*v; const u=Math.random(); if(u<1-0.0331*(x*x)*(x*x)) return scale*d*v; if(Math.log(u)<0.5*x*x + d*(1-v+Math.log(v))) return scale*d*v; } }
+    function drawSampleValue(){ while(true){ const raw=randGamma(POP.k,POP.theta); if(raw>=POP.xMin && raw<=POP.xMax){ const v=Math.round(raw*10)/10; return clamp(v,POP.xMin,POP.xMax);} } }
+
+    const sortedVals=()=>[...STATE.values].sort((a,b)=>a-b);
+    function medianOf(arr){ const n=arr.length, m=Math.floor(n/2); if(n%2) return {value:arr[m], parts:[arr[m]]}; const a=arr[m-1], b=arr[m]; return {value:roundTo((a+b)/2,2), parts:[a,b]}; }
+    function halvesTukey(arr){ const n=arr.length, m=Math.floor(n/2); if(n%2) return {lower:arr.slice(0,m), upper:arr.slice(m+1)}; return {lower:arr.slice(0,m), upper:arr.slice(m)}; }
+    function tukeyQuartiles(arr){ const a=[...arr].sort((x,y)=>x-y); const med=medianOf(a); const {lower,upper}=halvesTukey(a); const q1m=medianOf(lower), q3m=medianOf(upper); return {a, q1:q1m.value, q2:med.value, q3:q3m.value, iqr:roundTo(q3m.value-q1m.value,2), medParts:med.parts, q1Parts:q1m.parts, q3Parts:q3m.parts, lower, upper}; }
+    function sampleSkewness(arr){ const n=arr.length; if(n<3) return null; const mean=arr.reduce((s,x)=>s+x,0)/n; let s2=0,s3=0; for(const x of arr){const d=x-mean; s2+=d*d; s3+=d*d*d;} const s=Math.sqrt(s2/(n-1)); if(s===0) return 0; const g1=(n/((n-1)*(n-2)))*(s3/n)/Math.pow(s,3); return g1; }
+
+    // ===== Axes drawing =====
+    function drawAxes(svg, opts){ const {width,height,margin,xMin,xMax,yMax,yTicks}=opts; while(svg.firstChild) svg.removeChild(svg.firstChild); const plotW=width-margin.left-margin.right; const plotH=height-margin.top-margin.bottom; const g=makeSVG('g',{transform:`translate(${margin.left},${margin.top})`}); svg.appendChild(g);
+      for (const y of yTicks) {
+        const yy = plotH - (y / yMax) * plotH;
+        g.appendChild(makeSVG('line', { x1:0, y1:yy, x2:plotW, y2:yy, class:'gridline' }));
+        const t = makeSVG('text', { x:-6, y:yy+3, 'text-anchor':'end', class:'tick' });
+        t.textContent = (yMax <= 1 ? to2(y) : String(y)); // 2 decimals for densities, integers for counts
+        g.appendChild(t);
+      }
+
+      g.appendChild(makeSVG('line',{x1:0,y1:plotH,x2:plotW,y2:plotH,class:'axis'}));
+      g.appendChild(makeSVG('line',{x1:0,y1:0,x2:0,y2:plotH,class:'axis'}));
+      for(let xi=0; xi<=20; xi++){ const x=((xi-xMin)/(xMax-xMin))*plotW; g.appendChild(makeSVG('line',{x1:x,y1:plotH,x2:x,y2:plotH+6,stroke:'#333'})); const tt=makeSVG('text',{x,y:plotH+18,'text-anchor':'middle',class:'tick'}); tt.textContent=String(xi); g.appendChild(tt);} return {g,plotW,plotH}; }
+
+    // ===== Rendering: Population =====
+    function renderPopulation(){ const svg=document.getElementById('popSVG'); const width=680,height=360, margin={top:36,right:16,bottom:64,left:64};
+const {yMax,grid,q}=POP; const yTicks=[]; for(let y=0;y<=yMax+1e-9;y=roundTo(y+0.05,2)) yTicks.push(roundTo(y,2)); const {g,plotW,plotH}=drawAxes(svg,{width,height,margin,xMin:0,xMax:20,yMax,yTicks}); const sx=x=>((x-0)/(20-0))*plotW; const sy=y=>plotH-(y/yMax)*plotH;
+      const path=[]; for(const pt of grid){ path.push(`${sx(pt.x)},${sy(pt.pdf)}`);} g.appendChild(makeSVG('polyline',{points:path.join(' '),class:'curve',fill:'none'}));
+      [['Q1',q.q1],['Q2',q.q2],['Q3',q.q3]].forEach(([label,xval])=>{ const x=sx(xval); g.appendChild(makeSVG('line',{x1:x,y1:0,x2:x,y2:plotH,class:'qbar'})); const t=makeSVG('text',{x,y:-6,'text-anchor':'middle',class:'qLabel'}); t.textContent=label; g.appendChild(t); });
+
+// === Y-axis label (Density)
+const yLabelPop = makeSVG('text', { x:-46, y:plotH/2, transform:`rotate(-90 -46 ${plotH/2})`, 'text-anchor':'middle', class:'tick' });
+yLabelPop.textContent = 'Density';
+g.appendChild(yLabelPop);
+
+// === Footer: Population quartiles (left-justified under x-axis ticks)
+const popFooter = makeSVG('text', { x:0, y:plotH+48, 'text-anchor':'start', class:'footer' });
+popFooter.textContent = `Population Quartiles: Q1 (${to1(q.q1)}) · Q2 (${to1(q.q2)}) · Q3 (${to1(q.q3)})`;
+g.appendChild(popFooter);
+
+      for(const v of STATE.values){ const cx=sx(v), cy=plotH-1.5; const d=makeSVG('circle',{cx,cy,r:3.5,class:'dot'}); const title=makeSVG('title',{}); title.textContent=to2(v); d.appendChild(title); g.appendChild(d);} }
+
+    // ===== Rendering: Sample histogram =====
+    function renderSample(){ const svg=document.getElementById('sampSVG'); const width=680,height=360, margin={top:36,right:16,bottom:64,left:44};
+const bins=new Array(21).fill(0); for(const v of STATE.values){ const k=Math.round(v); if(k>=0&&k<=20) bins[k]+=1; } const maxCount=bins.reduce((m,x)=>Math.max(m,x),0); let yMax=Math.max(5, Math.ceil((maxCount+1)/5)*5); if(yMax<=maxCount) yMax+=5; const yTicks=[0,.2,.4,.6,.8,1].map(p=>Math.round(p*yMax)); const {g,plotW,plotH}=drawAxes(svg,{width,height,margin,xMin:0,xMax:20,yMax,yTicks}); const sx=x=>((x-0)/(20-0))*plotW; const sy=y=>plotH-(y/yMax)*plotH; const barW=sx(1)-sx(0)-2;
+      for(let k=0;k<=20;k++){ const xCenter=k; const x=sx(xCenter)-barW/2; const h=plotH-sy(bins[k]); const r=makeSVG('rect',{x,y:sy(bins[k]),width:barW,height:h,class:'histbar'}); const title=makeSVG('title',{}); title.textContent=`Bin ${k} [${(k-0.5).toFixed(2)}–${(k+0.49).toFixed(2)}]: ${bins[k]} count`; r.appendChild(title); g.appendChild(r); }
+      const S=tukeyQuartiles(sortedVals()); [['Q1',S.q1],['Q2',S.q2],['Q3',S.q3]].forEach(([label,xval])=>{ const x=sx(xval); g.appendChild(makeSVG('line',{x1:x,y1:0,x2:x,y2:plotH,class:'qbar'})); const t=makeSVG('text',{x,y:-6,'text-anchor':'middle',class:'qLabel'}); t.textContent=label; g.appendChild(t); });
+
+// === Y-axis label (Count)
+const yLabelSamp = makeSVG('text', { x:-30, y:plotH/2, transform:`rotate(-90 -30 ${plotH/2})`, 'text-anchor':'middle', class:'tick' });
+yLabelSamp.textContent = 'Count';
+g.appendChild(yLabelSamp);
+
+// === Footer: Sample quartiles (left-justified under x-axis ticks)
+const sampFooter = makeSVG('text', { x:0, y:plotH+48, 'text-anchor':'start', class:'footer' });
+sampFooter.textContent = `Sample Quartiles: Q1 (${to1(S.q1)}) · Q2 (${to1(S.q2)}) · Q3 (${to1(S.q3)})`;
+g.appendChild(sampFooter);
+ }
+
+    // ===== Data section =====
+    function renderData(){ const out=document.getElementById('dataContent'); const desc=document.getElementById('descText'); const a=sortedVals(); const n=a.length; const S=tukeyQuartiles(a); const skew=sampleSkewness(a);
+      function formatBold(arr, parts){ const items=arr.map(v=>to1(v)); if(parts.length===1){ const idx=arr.indexOf(parts[0]); if(idx>=0) items[idx]=`<strong>${to1(parts[0])}</strong>`; } else { let used=0; for(let i=0;i<arr.length;i++){ if(used<2 && (arr[i]===parts[0] || arr[i]===parts[1])){ items[i]=`<strong>${to1(arr[i])}</strong>`; used++; } } } return items.join(', '); }
+      function mText(label, med){ if(med.parts.length===1) return `${label}: ${to1(med.parts[0])}`; const [x,y]=med.parts; const avg=to2((x+y)/2); return `${label}: (${to1(x)} + ${to1(y)}) / 2 = ${avg}`; }
+      const medAll=medianOf(a); const lower=S.lower, upper=S.upper; const medLower=medianOf(lower), medUpper=medianOf(upper);
+      out.innerHTML = `
+        <h3>Q2 (50th Percentile)</h3>
+        <p>The 50th percentile is the median of the full ordered dataset. It is the value (or the average of the two values) that splits all observations into two equal halves.</p>
+
+        <ul class="list">
+          <li>Full Sample Size: ${n}</li>
+          <li>Full Sample Data: ${formatBold(a, medAll.parts)}</li>
+          <li>${mText('Median (Q2, the 50th percentile)', medAll)}</li>
+        </ul>
+        <h3>Q1 (25th Percentile)</h3>
+        <p>The 25th percentile is the median of the lower half of the ordered dataset. It is the value (or average of the two values) that splits the bottom half of the data into two equal parts.</p>
+
+        <ul class="list">
+          <li>Lower Half Sample Size: ${lower.length}</li>
+          <li>Lower Half Sample: ${formatBold(lower, medLower.parts)}</li>
+          <li>${mText('Q1 (25th percentile)', medLower)}</li>
+        </ul>
+        <h3>Q3 (75th Percentile)</h3>
+        <p>The 75th percentile is the median of the upper half of the ordered dataset. It is the value (or average of the two values) that splits the top half of the data into two equal parts.</p>
+
+        <ul class="list">
+          <li>Upper Half Sample Size: ${upper.length}</li>
+          <li>Upper Half Sample: ${formatBold(upper, medUpper.parts)}</li>
+          <li>${mText('Q3 (75th percentile)', medUpper)}</li>
+        </ul>`;
+
+      // Description sentence (APA-style); exclude sample skewness if n < 3
+      const sampleIQR = to2(S.iqr), sampleMed = to2(S.q2);
+      const popMed = to2(POP.q.q2), popIQR = to2(POP.q.q3 - POP.q.q1), popSk = to2(POP.skewness);
+      const left = `The sample (<em>Mdn</em> = ${sampleMed}, IQR = ${sampleIQR}, <em>n</em> = ${n}` + (skew==null ? `` : `; skewness = ${to2(skew)}`) + `)`;
+      const right = `was drawn from a strongly positively skewed distribution (<em>Mdn</em> = ${popMed}, IQR = ${popIQR}; skewness = ${popSk}).`;
+      desc.innerHTML = `${left} ${right}`;
+    }
+
+    // ===== State hooks & controls =====
+    function updateAll(msg=""){ document.getElementById('nOut').textContent=STATE.n; document.getElementById('removeBtn').disabled=(STATE.n<=2); document.getElementById('addBtn').disabled=(STATE.n>=100); renderPopulation(); renderSample(); renderData(); if(msg){ const live=document.getElementById('live'); live.textContent=msg; } }
+    function addOne(){ if(STATE.n>=100) return; STATE.values.push(drawSampleValue()); const S=tukeyQuartiles(sortedVals()); updateAll(`Added ${to1(STATE.values[STATE.values.length-1])}; n is now ${STATE.n}. Median is ${to2(S.q2)}.`); }
+    function removeOne(){ if(STATE.n>2){ const v=STATE.values.pop(); const S=tukeyQuartiles(sortedVals()); updateAll(`Removed ${to1(v)}; n is now ${STATE.n}. Median is ${to2(S.q2)}.`); } }
+    function resetAll(){ STATE.values = Array.from({length:10}, ()=>drawSampleValue()); updateAll(`Reset: drew ${STATE.n} values; starting n = 10.`); }
+
+    window.addEventListener('keydown', e=>{ if(e.target && (e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA'||e.target.isContentEditable)) return; if(e.key==='+'){ e.preventDefault(); addOne(); } if(e.key==='-'){ e.preventDefault(); removeOne(); } if(e.key.toLowerCase()==='r'){ e.preventDefault(); resetAll(); } });
+    document.getElementById('addBtn').addEventListener('click', addOne);
+    document.getElementById('removeBtn').addEventListener('click', removeOne);
+    document.getElementById('resetBtn').addEventListener('click', resetAll);
+
+    // Init
+    buildPopulation();
+    resetAll();
+  </script>
+</body>
+</html>
